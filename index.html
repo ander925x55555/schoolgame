@@ -560,7 +560,7 @@
             app.innerHTML = connectionHtml + `
                 <h1>🔒 Вход для ведущего</h1>
                 <div class="password-prompt">
-                    Введите пароль (подсказка: admin)
+                    Введите пароль
                 </div>
                 <div class="input-group">
                     <input type="password" id="adminPassword" placeholder="Пароль">
@@ -571,7 +571,7 @@
 
             document.getElementById('passwordBtn').addEventListener('click', () => {
                 const pwd = document.getElementById('adminPassword').value;
-                if (pwd === 'admin') {
+                if (pwd === 'admin312213') {
                     state.adminLoggedIn = true;
                     
                     const adminIndex = state.players.findIndex(p => p.name === 'admin');
