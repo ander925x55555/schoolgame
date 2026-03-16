@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Квиз: Урал — индустриальное сердце</title>
+    <title>Квиз: Урал — мультиплеер</title>
     <style>
         * {
             box-sizing: border-box;
@@ -23,7 +23,7 @@
             border-radius: 20px;
             box-shadow: 0 20px 40px rgba(0,0,0,0.3);
             width: 100%;
-            max-width: 700px;
+            max-width: 800px;
             padding: 30px;
             transition: all 0.3s ease;
         }
@@ -75,6 +75,9 @@
         .answer-btn.wrong {
             background: #e74c3c !important;
         }
+        .answer-btn.selected {
+            background: #f39c12 !important;
+        }
         .answer-btn:disabled {
             opacity: 0.7;
             cursor: not-allowed;
@@ -116,21 +119,11 @@
         button.admin:hover {
             background: #d35400;
         }
-        button.danger {
-            background: #e74c3c;
-        }
-        button.danger:hover {
-            background: #c0392b;
-        }
         .leaderboard {
             background: #ecf0f1;
             border-radius: 15px;
             padding: 15px;
             margin: 20px 0;
-        }
-        .leaderboard h3 {
-            margin: 0 0 10px 0;
-            color: #2c3e50;
         }
         .leaderboard-item {
             display: flex;
@@ -139,14 +132,8 @@
             border-bottom: 1px solid #bdc3c7;
             font-size: 1.1rem;
         }
-        .password-prompt {
-            background: #f1c40f;
-            color: #2c3e50;
-            padding: 15px;
-            border-radius: 12px;
-            margin: 15px 0;
-            text-align: center;
-            font-weight: bold;
+        .leaderboard-item.answered {
+            background: #d4edda;
         }
         .player-list {
             max-height: 200px;
@@ -165,15 +152,12 @@
             margin: 5px;
             font-weight: bold;
         }
+        .player-tag.answered {
+            background: #2ecc71;
+        }
         .admin-badge {
             background: #f1c40f;
             color: #2c3e50;
-        }
-        .restart-btn {
-            background: #95a5a6;
-        }
-        .restart-btn:hover {
-            background: #7f8c8d;
         }
         .waiting-message {
             text-align: center;
@@ -181,12 +165,33 @@
             font-style: italic;
             margin: 10px 0;
         }
+        .game-code {
+            text-align: center;
+            font-size: 1.2rem;
+            background: #34495e;
+            color: white;
+            padding: 10px;
+            border-radius: 10px;
+            margin: 10px 0;
+        }
+        .status-bar {
+            display: flex;
+            justify-content: space-between;
+            background: #bdc3c7;
+            padding: 10px;
+            border-radius: 10px;
+            margin: 10px 0;
+        }
+        .review-timer {
+            font-size: 1.5rem;
+            color: #f39c12;
+            text-align: center;
+            margin: 10px 0;
+        }
     </style>
 </head>
 <body>
-    <div class="quiz-container" id="app">
-        <!-- Экран будет динамически меняться через JavaScript -->
-    </div>
+    <div class="quiz-container" id="app"></div>
 
     <script>
         // Данные квиза
@@ -243,112 +248,219 @@
             }
         ];
 
+        // Уникальный ID игры (для синхронизации)
+        const GAME_ID = 'ural-quiz-2024';
+        
         // Состояние приложения
         let state = {
             screen: 'login',
-            players: [], // [{ name, score, isAdmin }]
+            players: [],
+            currentPlayer: null,
             adminLoggedIn: false,
             currentQuestionIndex: 0,
             timer: 30,
+            reviewTimer: 3,
             timerInterval: null,
+            reviewInterval: null,
             answerLocked: false,
             selectedAnswerIndex: null,
             showAnswers: false,
-            nextQuestionTimeout: null
+            playersAnswered: [],
+            gameStarted: false,
+            gameFinished: false
         };
 
         const app = document.getElementById('app');
 
-        function render() {
-            if (state.screen === 'login') {
-                renderLogin();
-            } else if (state.screen === 'password') {
-                renderPassword();
-            } else if (state.screen === 'lobby') {
-                renderLobby();
-            } else if (state.screen === 'quiz') {
-                renderQuiz();
-            } else if (state.screen === 'result') {
-                renderResult();
+        // Сохранение состояния в localStorage
+        function saveState() {
+            const saveData = {
+                players: state.players,
+                currentQuestionIndex: state.currentQuestionIndex,
+                timer: state.timer,
+                answerLocked: state.answerLocked,
+                showAnswers: state.showAnswers,
+                gameStarted: state.gameStarted,
+                gameFinished: state.gameFinished,
+                playersAnswered: state.playersAnswered
+            };
+            localStorage.setItem(GAME_ID, JSON.stringify(saveData));
+        }
+
+        // Загрузка состояния из localStorage
+        function loadState() {
+            const saved = localStorage.getItem(GAME_ID);
+            if (saved) {
+                const data = JSON.parse(saved);
+                state.players = data.players || [];
+                state.currentQuestionIndex = data.currentQuestionIndex || 0;
+                state.timer = data.timer || 30;
+                state.answerLocked = data.answerLocked || false;
+                state.showAnswers = data.showAnswers || false;
+                state.gameStarted = data.gameStarted || false;
+                state.gameFinished = data.gameFinished || false;
+                state.playersAnswered = data.playersAnswered || [];
             }
         }
 
-        function stopTimer() {
-            if (state.timerInterval) {
-                clearInterval(state.timerInterval);
-                state.timerInterval = null;
-            }
-            if (state.nextQuestionTimeout) {
-                clearTimeout(state.nextQuestionTimeout);
-                state.nextQuestionTimeout = null;
-            }
-        }
-
-        function startTimer() {
-            stopTimer();
-            state.timer = 30;
-            state.answerLocked = false;
-            state.selectedAnswerIndex = null;
-            state.showAnswers = false;
-
-            state.timerInterval = setInterval(() => {
-                state.timer -= 1;
-                
-                if (state.timer <= 0) {
-                    state.timer = 0;
-                    if (!state.answerLocked) {
-                        state.showAnswers = true;
-                        state.answerLocked = true;
-                    }
-                    render();
-                    
-                    // Переход к следующему вопросу
-                    state.nextQuestionTimeout = setTimeout(() => {
-                        if (state.screen === 'quiz') {
-                            if (state.currentQuestionIndex < questions.length - 1) {
-                                state.currentQuestionIndex++;
-                                render();
-                                startTimer();
-                            } else {
-                                stopTimer();
-                                state.screen = 'result';
-                                render();
-                            }
-                        }
-                    }, 2000);
-                }
-                render();
-            }, 1000);
-        }
-
-        function handleAnswer(index) {
-            if (state.answerLocked || !state.adminLoggedIn) return;
-
-            state.answerLocked = true;
-            state.selectedAnswerIndex = index;
-            
-            const isCorrect = (index === questions[state.currentQuestionIndex].correct);
-            
-            if (isCorrect) {
-                const adminPlayer = state.players.find(p => p.isAdmin);
-                if (adminPlayer) {
-                    adminPlayer.score += 1;
-                }
-            }
-
-            state.showAnswers = true;
+        // Синхронизация с другими игроками
+        function syncWithOthers() {
+            loadState();
             render();
         }
 
+        // Проверка, ответили ли все игроки
+        function checkAllAnswered() {
+            if (!state.gameStarted || state.answerLocked) return;
+            
+            const activePlayers = state.players.filter(p => !p.isAdmin);
+            const allAnswered = activePlayers.length > 0 && 
+                activePlayers.every(p => state.playersAnswered.includes(p.name));
+            
+            if (allAnswered && activePlayers.length > 0) {
+                // Все ответили - показываем правильный ответ
+                state.answerLocked = true;
+                state.showAnswers = true;
+                saveState();
+                render();
+                
+                // Запускаем таймер просмотра результатов
+                startReviewTimer();
+            }
+        }
+
+        // Таймер просмотра результатов
+        function startReviewTimer() {
+            state.reviewTimer = 3;
+            if (state.reviewInterval) clearInterval(state.reviewInterval);
+            
+            state.reviewInterval = setInterval(() => {
+                state.reviewTimer -= 1;
+                render();
+                
+                if (state.reviewTimer <= 0) {
+                    clearInterval(state.reviewInterval);
+                    state.reviewInterval = null;
+                    
+                    // Переход к следующему вопросу
+                    if (state.currentQuestionIndex < questions.length - 1) {
+                        state.currentQuestionIndex++;
+                        state.playersAnswered = [];
+                        state.answerLocked = false;
+                        state.showAnswers = false;
+                        state.selectedAnswerIndex = null;
+                        state.timer = 30;
+                        saveState();
+                        render();
+                        startTimer();
+                    } else {
+                        state.gameFinished = true;
+                        state.screen = 'result';
+                        saveState();
+                        render();
+                    }
+                }
+            }, 1000);
+        }
+
+        // Таймер вопроса
+        function startTimer() {
+            if (state.timerInterval) clearInterval(state.timerInterval);
+            
+            state.timer = 30;
+            
+            state.timerInterval = setInterval(() => {
+                state.timer -= 1;
+                saveState();
+                render();
+                
+                if (state.timer <= 0) {
+                    clearInterval(state.timerInterval);
+                    state.timerInterval = null;
+                    
+                    if (!state.answerLocked) {
+                        state.answerLocked = true;
+                        state.showAnswers = true;
+                        saveState();
+                        render();
+                        startReviewTimer();
+                    }
+                }
+            }, 1000);
+        }
+
+        // Обработка ответа игрока
+        function handleAnswer(index) {
+            if (state.answerLocked || !state.currentPlayer) return;
+            
+            const player = state.players.find(p => p.name === state.currentPlayer);
+            if (!player || player.isAdmin) return;
+            
+            // Сохраняем ответ
+            state.selectedAnswerIndex = index;
+            const isCorrect = (index === questions[state.currentQuestionIndex].correct);
+            
+            // Обновляем счет
+            if (isCorrect) {
+                player.score += 1;
+            }
+            
+            // Отмечаем, что игрок ответил
+            if (!state.playersAnswered.includes(player.name)) {
+                state.playersAnswered.push(player.name);
+            }
+            
+            saveState();
+            render();
+            
+            // Проверяем, ответили ли все
+            checkAllAnswered();
+        }
+
+        // Сброс игры
+        function resetGame() {
+            localStorage.removeItem(GAME_ID);
+            state = {
+                screen: 'login',
+                players: [],
+                currentPlayer: null,
+                adminLoggedIn: false,
+                currentQuestionIndex: 0,
+                timer: 30,
+                reviewTimer: 3,
+                timerInterval: null,
+                reviewInterval: null,
+                answerLocked: false,
+                selectedAnswerIndex: null,
+                showAnswers: false,
+                playersAnswered: [],
+                gameStarted: false,
+                gameFinished: false
+            };
+            render();
+        }
+
+        function render() {
+            if (state.screen === 'login') renderLogin();
+            else if (state.screen === 'password') renderPassword();
+            else if (state.screen === 'lobby') renderLobby();
+            else if (state.screen === 'quiz') renderQuiz();
+            else if (state.screen === 'result') renderResult();
+        }
+
         function renderLogin() {
-            const playerList = state.players.map(p => 
-                `<span class="player-tag ${p.isAdmin ? 'admin-badge' : ''}">${p.name}${p.isAdmin ? ' 👑' : ''}</span>`
-            ).join('');
+            loadState();
+            
+            const playerList = state.players
+                .filter(p => !p.isAdmin)
+                .map(p => 
+                    `<span class="player-tag">${p.name}</span>`
+                ).join('');
 
             app.innerHTML = `
                 <h1>🧠 Квиз: Урал</h1>
                 
-                ${state.players.length > 0 ? `
+                ${playerList ? `
                     <div class="leaderboard">
                         <h3>Текущие игроки:</h3>
                         <div class="player-list">
@@ -360,14 +472,16 @@
                 <div class="input-group">
                     <input type="text" id="playerName" placeholder="Введите ваше имя" autocomplete="off">
                 </div>
-                <button id="addPlayerBtn">➕ Добавить игрока</button>
+                <button id="joinGameBtn">🎮 Присоединиться к игре</button>
+                
+                <button id="adminLoginBtn" class="admin">👑 Войти как ведущий</button>
                 
                 ${state.players.length > 0 ? `
-                    <button id="adminLoginBtn" class="admin">🔑 Войти как admin</button>
+                    <button id="refreshBtn" style="background: #3498db;">🔄 Обновить список</button>
                 ` : ''}
             `;
 
-            document.getElementById('addPlayerBtn').addEventListener('click', () => {
+            document.getElementById('joinGameBtn').addEventListener('click', () => {
                 const name = document.getElementById('playerName').value.trim();
                 if (name === '') {
                     alert('Введите имя!');
@@ -380,23 +494,29 @@
                 } else {
                     if (!state.players.some(p => p.name === name)) {
                         state.players.push({ name: name, score: 0, isAdmin: false });
+                        saveState();
                     }
-                    document.getElementById('playerName').value = '';
+                    state.currentPlayer = name;
+                    state.screen = 'lobby';
                     render();
                 }
             });
 
+            document.getElementById('adminLoginBtn').addEventListener('click', () => {
+                state.screen = 'password';
+                render();
+            });
+
             if (state.players.length > 0) {
-                document.getElementById('adminLoginBtn').addEventListener('click', () => {
-                    state.screen = 'password';
-                    render();
+                document.getElementById('refreshBtn').addEventListener('click', () => {
+                    syncWithOthers();
                 });
             }
         }
 
         function renderPassword() {
             app.innerHTML = `
-                <h1>🔒 Вход для админа</h1>
+                <h1>🔒 Вход для ведущего</h1>
                 <div class="password-prompt">
                     Введите пароль (подсказка: admin)
                 </div>
@@ -412,7 +532,6 @@
                 if (pwd === 'admin') {
                     state.adminLoggedIn = true;
                     
-                    // Добавляем или обновляем админа
                     const adminIndex = state.players.findIndex(p => p.name === 'admin');
                     if (adminIndex === -1) {
                         state.players.push({ name: 'admin', score: 0, isAdmin: true });
@@ -420,6 +539,8 @@
                         state.players[adminIndex].isAdmin = true;
                     }
                     
+                    state.currentPlayer = 'admin';
+                    saveState();
                     state.screen = 'lobby';
                     render();
                 } else {
@@ -434,6 +555,8 @@
         }
 
         function renderLobby() {
+            loadState();
+            
             const playerList = state.players.map(p => 
                 `<div class="leaderboard-item">
                     <span>${p.name} ${p.isAdmin ? '👑' : ''}</span>
@@ -441,84 +564,157 @@
                 </div>`
             ).join('');
 
+            const isAdmin = state.currentPlayer === 'admin';
+
             app.innerHTML = `
                 <h1>👥 Лобби</h1>
                 
+                <div class="game-code">
+                    🎮 Игра: Урал-квиз | Игроков: ${state.players.filter(p => !p.isAdmin).length}
+                </div>
+                
                 <div class="leaderboard">
-                    <h3>Участники (${state.players.length})</h3>
-                    ${playerList}
+                    <h3>Участники</h3>
+                    ${playerList || '<p>Пока нет игроков</p>'}
                 </div>
 
-                ${state.adminLoggedIn ? `
-                    <button id="startQuizBtn" class="admin">🚀 Начать квиз</button>
-                ` : `
+                ${!isAdmin ? `
                     <div class="waiting-message">
-                        Ожидание админа...
+                        ⏳ Ожидание начала игры...
                     </div>
-                `}
+                ` : ''}
 
-                <button id="backToLoginBtn" class="restart-btn">⬅️ Назад</button>
+                ${isAdmin && !state.gameStarted ? `
+                    <button id="startQuizBtn" class="admin">🚀 Начать игру</button>
+                ` : ''}
+
+                ${state.gameStarted ? `
+                    <button id="watchGameBtn" class="admin">👁 Смотреть игру</button>
+                ` : ''}
+
+                <button id="refreshLobbyBtn" style="background: #3498db;">🔄 Обновить</button>
+                <button id="backToLoginBtn" class="restart-btn">⬅️ Выйти</button>
             `;
 
-            if (state.adminLoggedIn) {
+            if (isAdmin && !state.gameStarted) {
                 document.getElementById('startQuizBtn').addEventListener('click', () => {
-                    state.currentQuestionIndex = 0;
+                    state.gameStarted = true;
                     state.screen = 'quiz';
+            saveState();
                     render();
                     startTimer();
                 });
             }
 
+            if (state.gameStarted) {
+                document.getElementById('watchGameBtn').addEventListener('click', () => {
+                    state.screen = 'quiz';
+                    render();
+                });
+            }
+
+            document.getElementById('refreshLobbyBtn').addEventListener('click', () => {
+                syncWithOthers();
+            });
+
             document.getElementById('backToLoginBtn').addEventListener('click', () => {
+                state.currentPlayer = null;
                 state.screen = 'login';
                 render();
             });
         }
 
         function renderQuiz() {
-            if (state.currentQuestionIndex >= questions.length) {
-                state.screen = 'result';
+            loadState();
+            
+            if (!state.gameStarted || state.gameFinished) {
+                state.screen = 'lobby';
                 render();
                 return;
             }
 
             const q = questions[state.currentQuestionIndex];
-            const timerColor = state.timer <= 10 ? '#e74c3c' : '#2c3e50';
+            const isAdmin = state.currentPlayer === 'admin';
+            const hasAnswered = state.playersAnswered.includes(state.currentPlayer);
+            
+            let timerColor = state.timer <= 10 ? '#e74c3c' : '#2c3e50';
             
             let answersHtml = '';
             q.options.forEach((opt, idx) => {
                 let btnClass = 'answer-btn';
+                
                 if (state.showAnswers) {
                     if (idx === q.correct) {
                         btnClass += ' correct';
                     } else if (idx === state.selectedAnswerIndex && state.selectedAnswerIndex !== q.correct) {
                         btnClass += ' wrong';
                     }
+                } else if (idx === state.selectedAnswerIndex) {
+                    btnClass += ' selected';
                 }
-                answersHtml += `<button class="${btnClass}" data-index="${idx}" ${state.answerLocked ? 'disabled' : ''}>${String.fromCharCode(65 + idx)}. ${opt}</button>`;
+                
+                const disabled = state.answerLocked || hasAnswered || isAdmin;
+                answersHtml += `<button class="${btnClass}" data-index="${idx}" ${disabled ? 'disabled' : ''}>${String.fromCharCode(65 + idx)}. ${opt}</button>`;
             });
 
-            const playersList = state.players.map(p => 
-                `<div class="leaderboard-item">
-                    <span>${p.name} ${p.isAdmin ? '👑' : ''}</span>
-                    <span>${p.score}</span>
-                </div>`
-            ).join('');
+            // Список игроков с индикацией ответивших
+            const playersList = state.players
+                .filter(p => !p.isAdmin)
+                .map(p => {
+                    const answered = state.playersAnswered.includes(p.name);
+                    return `<div class="leaderboard-item ${answered ? 'answered' : ''}">
+                        <span>${p.name} ${answered ? '✅' : '⏳'}</span>
+                        <span>${p.score}</span>
+                    </div>`;
+                }).join('');
+
+            const adminPlayer = state.players.find(p => p.isAdmin);
+            const adminScore = adminPlayer ? adminPlayer.score : 0;
 
             app.innerHTML = `
                 <h2>Вопрос ${state.currentQuestionIndex + 1}/${questions.length}</h2>
+                
+                <div class="status-bar">
+                    <span>⏱ Таймер: ${state.timer}с</span>
+                    <span>👥 Ответили: ${state.playersAnswered.length}/${state.players.filter(p => !p.isAdmin).length}</span>
+                </div>
+                
                 <div class="timer" style="color: ${timerColor}">⏳ ${state.timer}с</div>
+                
+                ${state.showAnswers && state.reviewTimer > 0 ? `
+                    <div class="review-timer">
+                        Показ ответа: ${state.reviewTimer}с
+                    </div>
+                ` : ''}
+                
                 <div class="question">${q.question}</div>
+                
                 <div class="answers" id="answersContainer">
                     ${answersHtml}
                 </div>
+                
                 <div class="leaderboard">
-                    <h3>📊 Счет</h3>
-                    ${playersList}
+                    <h3>📊 Счет игроков</h3>
+                    <div class="leaderboard-item">
+                        <span>👑 Ведущий</span>
+                        <span>${adminScore}</span>
+                    </div>
+                    ${playersList || '<p>Нет игроков</p>'}
                 </div>
+                
+                ${isAdmin && !state.answerLocked ? `
+                    <button id="forceNextBtn" class="admin" style="background: #e67e22;">
+                        ⏩ Пропустить таймер
+                    </button>
+                ` : ''}
+                
+                <button id="refreshQuizBtn" style="background: #3498db; margin-top: 10px;">
+                    🔄 Обновить
+                </button>
             `;
 
-            if (!state.answerLocked) {
+            // Обработчики для игроков
+            if (!isAdmin && !hasAnswered && !state.answerLocked) {
                 document.querySelectorAll('.answer-btn').forEach(btn => {
                     btn.addEventListener('click', (e) => {
                         const index = parseInt(e.target.dataset.index);
@@ -526,10 +722,29 @@
                     });
                 });
             }
+
+            // Кнопка пропуска для админа
+            if (isAdmin && !state.answerLocked) {
+                const forceBtn = document.getElementById('forceNextBtn');
+                if (forceBtn) {
+                    forceBtn.addEventListener('click', () => {
+                        if (state.timerInterval) clearInterval(state.timerInterval);
+                        state.answerLocked = true;
+                        state.showAnswers = true;
+                        saveState();
+                        render();
+                        startReviewTimer();
+                    });
+                }
+            }
+
+            document.getElementById('refreshQuizBtn').addEventListener('click', () => {
+                syncWithOthers();
+            });
         }
 
         function renderResult() {
-            stopTimer();
+            loadState();
             
             const sorted = [...state.players].sort((a, b) => b.score - a.score);
             
@@ -547,27 +762,30 @@
                         <h3>Финальный счет</h3>
                         ${leaderboardHtml}
                     </div>
-                    <button id="restartBtn" class="restart-btn">🔄 Новая игра</button>
+                    <button id="newGameBtn" class="admin">🔄 Новая игра</button>
+                    <button id="backToLobbyBtn" style="background: #3498db;">⬅️ В лобби</button>
                 </div>
             `;
 
-            document.getElementById('restartBtn').addEventListener('click', () => {
-                state = {
-                    screen: 'login',
-                    players: [],
-                    adminLoggedIn: false,
-                    currentQuestionIndex: 0,
-                    timer: 30,
-                    timerInterval: null,
-                    answerLocked: false,
-                    selectedAnswerIndex: null,
-                    showAnswers: false,
-                    nextQuestionTimeout: null
-                };
+            document.getElementById('newGameBtn').addEventListener('click', () => {
+                resetGame();
+            });
+
+            document.getElementById('backToLobbyBtn').addEventListener('click', () => {
+                state.screen = 'lobby';
                 render();
             });
         }
 
+        // Автоматическая синхронизация каждые 2 секунды
+        setInterval(() => {
+            if (state.screen === 'quiz' || state.screen === 'lobby') {
+                syncWithOthers();
+            }
+        }, 2000);
+
+        // Инициализация
+        loadState();
         render();
     </script>
 </body>
