@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Квиз: Урал — мультиплеер</title>
+    <title>Квиз: Урал — мультиплеер с Firebase</title>
     <style>
         * {
             box-sizing: border-box;
@@ -188,12 +188,48 @@
             text-align: center;
             margin: 10px 0;
         }
+        .connection-status {
+            text-align: center;
+            padding: 5px;
+            border-radius: 5px;
+            margin-bottom: 10px;
+            font-size: 0.9rem;
+        }
+        .connected {
+            background: #2ecc71;
+            color: white;
+        }
+        .disconnected {
+            background: #e74c3c;
+            color: white;
+        }
     </style>
+    <!-- Firebase SDK -->
+    <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-database-compat.js"></script>
 </head>
 <body>
     <div class="quiz-container" id="app"></div>
 
     <script>
+        // ВСТАВЬ СЮДА СВОИ НАСТРОЙКИ ИЗ FIREBASE
+        const firebaseConfig = {
+            apiKey: "AIzaSyB12345...", // ЗАМЕНИ НА СВОИ ДАННЫЕ
+            authDomain: "quiz.firebaseapp.com",
+            databaseURL: "https://quiz-883de-default-rtdb.firebaseio.com/",
+            projectId: "quiz-883de",
+            storageBucket: "ural-quiz.appspot.com",
+            messagingSenderId: "1234567890",
+            appId: "1:218860315450:web:0ba7a6ded5e3a67eada603"
+        };
+
+        // Инициализация Firebase
+        firebase.initializeApp(firebaseConfig);
+        const database = firebase.database();
+        
+        // Ссылка на нашу игру в базе данных
+        const gameRef = database.ref('ural-quiz');
+
         // Данные квиза
         const questions = [
             {
@@ -248,10 +284,7 @@
             }
         ];
 
-        // Уникальный ID игры (для синхронизации)
-        const GAME_ID = 'ural-quiz-2024';
-        
-        // Состояние приложения
+        // Состояние игры
         let state = {
             screen: 'login',
             players: [],
@@ -267,14 +300,42 @@
             showAnswers: false,
             playersAnswered: [],
             gameStarted: false,
-            gameFinished: false
+            gameFinished: false,
+            connectionStatus: 'disconnected'
         };
 
         const app = document.getElementById('app');
 
-        // Сохранение состояния в localStorage
-        function saveState() {
-            const saveData = {
+        // Синхронизация с Firebase
+        function syncWithFirebase() {
+            gameRef.on('value', (snapshot) => {
+                const data = snapshot.val();
+                if (data) {
+                    // Обновляем состояние из Firebase
+                    state.players = data.players || [];
+                    state.currentQuestionIndex = data.currentQuestionIndex || 0;
+                    state.timer = data.timer || 30;
+                    state.answerLocked = data.answerLocked || false;
+                    state.showAnswers = data.showAnswers || false;
+                    state.gameStarted = data.gameStarted || false;
+                    state.gameFinished = data.gameFinished || false;
+                    state.playersAnswered = data.playersAnswered || [];
+                    
+                    // Обновляем статус подключения
+                    state.connectionStatus = 'connected';
+                    
+                    render();
+                }
+            }, (error) => {
+                console.error('Ошибка синхронизации:', error);
+                state.connectionStatus = 'disconnected';
+                render();
+            });
+        }
+
+        // Сохранение в Firebase
+        function saveToFirebase() {
+            const data = {
                 players: state.players,
                 currentQuestionIndex: state.currentQuestionIndex,
                 timer: state.timer,
@@ -282,34 +343,19 @@
                 showAnswers: state.showAnswers,
                 gameStarted: state.gameStarted,
                 gameFinished: state.gameFinished,
-                playersAnswered: state.playersAnswered
+                playersAnswered: state.playersAnswered,
+                lastUpdate: Date.now()
             };
-            localStorage.setItem(GAME_ID, JSON.stringify(saveData));
+            
+            gameRef.set(data)
+                .catch(error => {
+                    console.error('Ошибка сохранения:', error);
+                    state.connectionStatus = 'disconnected';
+                    render();
+                });
         }
 
-        // Загрузка состояния из localStorage
-        function loadState() {
-            const saved = localStorage.getItem(GAME_ID);
-            if (saved) {
-                const data = JSON.parse(saved);
-                state.players = data.players || [];
-                state.currentQuestionIndex = data.currentQuestionIndex || 0;
-                state.timer = data.timer || 30;
-                state.answerLocked = data.answerLocked || false;
-                state.showAnswers = data.showAnswers || false;
-                state.gameStarted = data.gameStarted || false;
-                state.gameFinished = data.gameFinished || false;
-                state.playersAnswered = data.playersAnswered || [];
-            }
-        }
-
-        // Синхронизация с другими игроками
-        function syncWithOthers() {
-            loadState();
-            render();
-        }
-
-        // Проверка, ответили ли все игроки
+        // Проверка, ответили ли все
         function checkAllAnswered() {
             if (!state.gameStarted || state.answerLocked) return;
             
@@ -318,15 +364,38 @@
                 activePlayers.every(p => state.playersAnswered.includes(p.name));
             
             if (allAnswered && activePlayers.length > 0) {
-                // Все ответили - показываем правильный ответ
                 state.answerLocked = true;
                 state.showAnswers = true;
-                saveState();
+                saveToFirebase();
                 render();
-                
-                // Запускаем таймер просмотра результатов
                 startReviewTimer();
             }
+        }
+
+        // Таймер вопроса
+        function startTimer() {
+            if (state.timerInterval) clearInterval(state.timerInterval);
+            
+            state.timer = 30;
+            
+            state.timerInterval = setInterval(() => {
+                state.timer -= 1;
+                saveToFirebase();
+                render();
+                
+                if (state.timer <= 0) {
+                    clearInterval(state.timerInterval);
+                    state.timerInterval = null;
+                    
+                    if (!state.answerLocked) {
+                        state.answerLocked = true;
+                        state.showAnswers = true;
+                        saveToFirebase();
+                        render();
+                        startReviewTimer();
+                    }
+                }
+            }, 1000);
         }
 
         // Таймер просмотра результатов
@@ -342,7 +411,6 @@
                     clearInterval(state.reviewInterval);
                     state.reviewInterval = null;
                     
-                    // Переход к следующему вопросу
                     if (state.currentQuestionIndex < questions.length - 1) {
                         state.currentQuestionIndex++;
                         state.playersAnswered = [];
@@ -350,76 +418,44 @@
                         state.showAnswers = false;
                         state.selectedAnswerIndex = null;
                         state.timer = 30;
-                        saveState();
+                        saveToFirebase();
                         render();
                         startTimer();
                     } else {
                         state.gameFinished = true;
                         state.screen = 'result';
-                        saveState();
+                        saveToFirebase();
                         render();
                     }
                 }
             }, 1000);
         }
 
-        // Таймер вопроса
-        function startTimer() {
-            if (state.timerInterval) clearInterval(state.timerInterval);
-            
-            state.timer = 30;
-            
-            state.timerInterval = setInterval(() => {
-                state.timer -= 1;
-                saveState();
-                render();
-                
-                if (state.timer <= 0) {
-                    clearInterval(state.timerInterval);
-                    state.timerInterval = null;
-                    
-                    if (!state.answerLocked) {
-                        state.answerLocked = true;
-                        state.showAnswers = true;
-                        saveState();
-                        render();
-                        startReviewTimer();
-                    }
-                }
-            }, 1000);
-        }
-
-        // Обработка ответа игрока
+        // Обработка ответа
         function handleAnswer(index) {
             if (state.answerLocked || !state.currentPlayer) return;
             
             const player = state.players.find(p => p.name === state.currentPlayer);
             if (!player || player.isAdmin) return;
             
-            // Сохраняем ответ
             state.selectedAnswerIndex = index;
             const isCorrect = (index === questions[state.currentQuestionIndex].correct);
             
-            // Обновляем счет
             if (isCorrect) {
                 player.score += 1;
             }
             
-            // Отмечаем, что игрок ответил
             if (!state.playersAnswered.includes(player.name)) {
                 state.playersAnswered.push(player.name);
             }
             
-            saveState();
+            saveToFirebase();
             render();
-            
-            // Проверяем, ответили ли все
             checkAllAnswered();
         }
 
         // Сброс игры
         function resetGame() {
-            localStorage.removeItem(GAME_ID);
             state = {
                 screen: 'login',
                 players: [],
@@ -435,29 +471,32 @@
                 showAnswers: false,
                 playersAnswered: [],
                 gameStarted: false,
-                gameFinished: false
+                gameFinished: false,
+                connectionStatus: 'connected'
             };
+            saveToFirebase();
             render();
         }
 
         function render() {
-            if (state.screen === 'login') renderLogin();
-            else if (state.screen === 'password') renderPassword();
-            else if (state.screen === 'lobby') renderLobby();
-            else if (state.screen === 'quiz') renderQuiz();
-            else if (state.screen === 'result') renderResult();
+            const statusClass = state.connectionStatus === 'connected' ? 'connected' : 'disconnected';
+            const statusText = state.connectionStatus === 'connected' ? '✅ Подключено к серверу' : '❌ Нет подключения к серверу';
+            
+            const connectionHtml = `<div class="connection-status ${statusClass}">${statusText}</div>`;
+
+            if (state.screen === 'login') renderLogin(connectionHtml);
+            else if (state.screen === 'password') renderPassword(connectionHtml);
+            else if (state.screen === 'lobby') renderLobby(connectionHtml);
+            else if (state.screen === 'quiz') renderQuiz(connectionHtml);
+            else if (state.screen === 'result') renderResult(connectionHtml);
         }
 
-        function renderLogin() {
-            loadState();
-            
+        function renderLogin(connectionHtml) {
             const playerList = state.players
                 .filter(p => !p.isAdmin)
-                .map(p => 
-                    `<span class="player-tag">${p.name}</span>`
-                ).join('');
+                .map(p => `<span class="player-tag">${p.name}</span>`).join('');
 
-            app.innerHTML = `
+            app.innerHTML = connectionHtml + `
                 <h1>🧠 Квиз: Урал</h1>
                 
                 ${playerList ? `
@@ -476,9 +515,7 @@
                 
                 <button id="adminLoginBtn" class="admin">👑 Войти как ведущий</button>
                 
-                ${state.players.length > 0 ? `
-                    <button id="refreshBtn" style="background: #3498db;">🔄 Обновить список</button>
-                ` : ''}
+                <button id="refreshBtn" style="background: #3498db;">🔄 Обновить</button>
             `;
 
             document.getElementById('joinGameBtn').addEventListener('click', () => {
@@ -494,7 +531,7 @@
                 } else {
                     if (!state.players.some(p => p.name === name)) {
                         state.players.push({ name: name, score: 0, isAdmin: false });
-                        saveState();
+                        saveToFirebase();
                     }
                     state.currentPlayer = name;
                     state.screen = 'lobby';
@@ -507,15 +544,20 @@
                 render();
             });
 
-            if (state.players.length > 0) {
-                document.getElementById('refreshBtn').addEventListener('click', () => {
-                    syncWithOthers();
+            document.getElementById('refreshBtn').addEventListener('click', () => {
+                // Принудительно запрашиваем данные из Firebase
+                gameRef.once('value').then((snapshot) => {
+                    const data = snapshot.val();
+                    if (data) {
+                        state.players = data.players || [];
+                        render();
+                    }
                 });
-            }
+            });
         }
 
-        function renderPassword() {
-            app.innerHTML = `
+        function renderPassword(connectionHtml) {
+            app.innerHTML = connectionHtml + `
                 <h1>🔒 Вход для ведущего</h1>
                 <div class="password-prompt">
                     Введите пароль (подсказка: admin)
@@ -540,7 +582,7 @@
                     }
                     
                     state.currentPlayer = 'admin';
-                    saveState();
+                    saveToFirebase();
                     state.screen = 'lobby';
                     render();
                 } else {
@@ -554,9 +596,7 @@
             });
         }
 
-        function renderLobby() {
-            loadState();
-            
+        function renderLobby(connectionHtml) {
             const playerList = state.players.map(p => 
                 `<div class="leaderboard-item">
                     <span>${p.name} ${p.isAdmin ? '👑' : ''}</span>
@@ -566,7 +606,7 @@
 
             const isAdmin = state.currentPlayer === 'admin';
 
-            app.innerHTML = `
+            app.innerHTML = connectionHtml + `
                 <h1>👥 Лобби</h1>
                 
                 <div class="game-code">
@@ -600,7 +640,7 @@
                 document.getElementById('startQuizBtn').addEventListener('click', () => {
                     state.gameStarted = true;
                     state.screen = 'quiz';
-            saveState();
+                    saveToFirebase();
                     render();
                     startTimer();
                 });
@@ -614,7 +654,14 @@
             }
 
             document.getElementById('refreshLobbyBtn').addEventListener('click', () => {
-                syncWithOthers();
+                gameRef.once('value').then((snapshot) => {
+                    const data = snapshot.val();
+                    if (data) {
+                        state.players = data.players || [];
+                        state.gameStarted = data.gameStarted || false;
+                        render();
+                    }
+                });
             });
 
             document.getElementById('backToLoginBtn').addEventListener('click', () => {
@@ -624,9 +671,7 @@
             });
         }
 
-        function renderQuiz() {
-            loadState();
-            
+        function renderQuiz(connectionHtml) {
             if (!state.gameStarted || state.gameFinished) {
                 state.screen = 'lobby';
                 render();
@@ -657,7 +702,6 @@
                 answersHtml += `<button class="${btnClass}" data-index="${idx}" ${disabled ? 'disabled' : ''}>${String.fromCharCode(65 + idx)}. ${opt}</button>`;
             });
 
-            // Список игроков с индикацией ответивших
             const playersList = state.players
                 .filter(p => !p.isAdmin)
                 .map(p => {
@@ -671,7 +715,7 @@
             const adminPlayer = state.players.find(p => p.isAdmin);
             const adminScore = adminPlayer ? adminPlayer.score : 0;
 
-            app.innerHTML = `
+            app.innerHTML = connectionHtml + `
                 <h2>Вопрос ${state.currentQuestionIndex + 1}/${questions.length}</h2>
                 
                 <div class="status-bar">
@@ -713,7 +757,6 @@
                 </button>
             `;
 
-            // Обработчики для игроков
             if (!isAdmin && !hasAnswered && !state.answerLocked) {
                 document.querySelectorAll('.answer-btn').forEach(btn => {
                     btn.addEventListener('click', (e) => {
@@ -723,7 +766,6 @@
                 });
             }
 
-            // Кнопка пропуска для админа
             if (isAdmin && !state.answerLocked) {
                 const forceBtn = document.getElementById('forceNextBtn');
                 if (forceBtn) {
@@ -731,7 +773,7 @@
                         if (state.timerInterval) clearInterval(state.timerInterval);
                         state.answerLocked = true;
                         state.showAnswers = true;
-                        saveState();
+                        saveToFirebase();
                         render();
                         startReviewTimer();
                     });
@@ -739,13 +781,22 @@
             }
 
             document.getElementById('refreshQuizBtn').addEventListener('click', () => {
-                syncWithOthers();
+                gameRef.once('value').then((snapshot) => {
+                    const data = snapshot.val();
+                    if (data) {
+                        state.players = data.players || [];
+                        state.currentQuestionIndex = data.currentQuestionIndex || 0;
+                        state.timer = data.timer || 30;
+                        state.answerLocked = data.answerLocked || false;
+                        state.showAnswers = data.showAnswers || false;
+                        state.playersAnswered = data.playersAnswered || [];
+                        render();
+                    }
+                });
             });
         }
 
-        function renderResult() {
-            loadState();
-            
+        function renderResult(connectionHtml) {
             const sorted = [...state.players].sort((a, b) => b.score - a.score);
             
             const leaderboardHtml = sorted.map((p, i) => 
@@ -755,7 +806,7 @@
                 </div>`
             ).join('');
 
-            app.innerHTML = `
+            app.innerHTML = connectionHtml + `
                 <h1>🏆 Итоговые результаты</h1>
                 <div class="final-scores">
                     <div class="leaderboard">
@@ -777,15 +828,8 @@
             });
         }
 
-        // Автоматическая синхронизация каждые 2 секунды
-        setInterval(() => {
-            if (state.screen === 'quiz' || state.screen === 'lobby') {
-                syncWithOthers();
-            }
-        }, 2000);
-
-        // Инициализация
-        loadState();
+        // Запускаем синхронизацию при загрузке
+        syncWithFirebase();
         render();
     </script>
 </body>
