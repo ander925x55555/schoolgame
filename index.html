@@ -27,7 +27,7 @@
             padding: 30px;
             transition: all 0.3s ease;
         }
-        h1, h2 {
+        h1, h2, h3 {
             color: #2c3e50;
             text-align: center;
             margin-top: 0;
@@ -105,6 +105,7 @@
             font-weight: bold;
             width: 100%;
             transition: background 0.2s;
+            margin-bottom: 10px;
         }
         button:hover {
             background: #27ae60;
@@ -115,11 +116,17 @@
         button.admin:hover {
             background: #d35400;
         }
+        button.danger {
+            background: #e74c3c;
+        }
+        button.danger:hover {
+            background: #c0392b;
+        }
         .leaderboard {
             background: #ecf0f1;
             border-radius: 15px;
             padding: 15px;
-            margin-top: 25px;
+            margin: 20px 0;
         }
         .leaderboard h3 {
             margin: 0 0 10px 0;
@@ -141,15 +148,38 @@
             text-align: center;
             font-weight: bold;
         }
-        .final-scores {
-            text-align: center;
+        .player-list {
+            max-height: 200px;
+            overflow-y: auto;
+            margin: 15px 0;
+            border: 1px solid #bdc3c7;
+            border-radius: 10px;
+            padding: 10px;
+        }
+        .player-tag {
+            background: #3498db;
+            color: white;
+            padding: 8px 15px;
+            border-radius: 20px;
+            display: inline-block;
+            margin: 5px;
+            font-weight: bold;
+        }
+        .admin-badge {
+            background: #f1c40f;
+            color: #2c3e50;
         }
         .restart-btn {
             background: #95a5a6;
-            margin-top: 15px;
         }
         .restart-btn:hover {
             background: #7f8c8d;
+        }
+        .waiting-message {
+            text-align: center;
+            color: #7f8c8d;
+            font-style: italic;
+            margin: 10px 0;
         }
     </style>
 </head>
@@ -164,7 +194,7 @@
             {
                 question: "Какую роль выполняют Уральские горы как природный объект?",
                 options: ["Являются границей между тайгой и степью", "Служат естественной границей между Европой и Азией", "Разделяют бассейны Волги и Оби", "Являются водоразделом Чёрного и Каспийского морей"],
-                correct: 1 // индекс правильного ответа (0-3)
+                correct: 1
             },
             {
                 question: "Какая часть Урала расположена крайней на севере?",
@@ -215,27 +245,27 @@
 
         // Состояние приложения
         let state = {
-            screen: 'login', // 'login', 'password', 'quiz', 'result'
-            players: [], // [{ name, score }]
+            screen: 'login',
+            players: [], // [{ name, score, isAdmin }]
             adminLoggedIn: false,
             currentQuestionIndex: 0,
             timer: 30,
             timerInterval: null,
-            answerLocked: false, // заблокирован ли выбор ответа (после выбора ждем таймер)
+            answerLocked: false,
             selectedAnswerIndex: null,
             showAnswers: false,
-            quizFinished: false
+            nextQuestionTimeout: null
         };
 
-        // DOM элемент
         const app = document.getElementById('app');
 
-        // Функция для рендеринга экрана
         function render() {
             if (state.screen === 'login') {
                 renderLogin();
             } else if (state.screen === 'password') {
                 renderPassword();
+            } else if (state.screen === 'lobby') {
+                renderLobby();
             } else if (state.screen === 'quiz') {
                 renderQuiz();
             } else if (state.screen === 'result') {
@@ -243,15 +273,17 @@
             }
         }
 
-        // Остановка таймера
         function stopTimer() {
             if (state.timerInterval) {
                 clearInterval(state.timerInterval);
                 state.timerInterval = null;
             }
+            if (state.nextQuestionTimeout) {
+                clearTimeout(state.nextQuestionTimeout);
+                state.nextQuestionTimeout = null;
+            }
         }
 
-        // Запуск таймера для вопроса
         function startTimer() {
             stopTimer();
             state.timer = 30;
@@ -262,26 +294,26 @@
             state.timerInterval = setInterval(() => {
                 state.timer -= 1;
                 
-                // Время вышло
                 if (state.timer <= 0) {
                     state.timer = 0;
                     if (!state.answerLocked) {
-                        // Если никто не ответил, показываем правильный ответ
                         state.showAnswers = true;
                         state.answerLocked = true;
                     }
                     render();
                     
-                    // Переход к следующему вопросу через 2 секунды
-                    setTimeout(() => {
-                        if (state.screen === 'quiz' && state.currentQuestionIndex < questions.length - 1) {
-                            state.currentQuestionIndex++;
-                            render();
-                        } else if (state.screen === 'quiz' && state.currentQuestionIndex === questions.length - 1) {
-                            // Квиз окончен
-                            stopTimer();
-                            state.screen = 'result';
-                            render();
+                    // Переход к следующему вопросу
+                    state.nextQuestionTimeout = setTimeout(() => {
+                        if (state.screen === 'quiz') {
+                            if (state.currentQuestionIndex < questions.length - 1) {
+                                state.currentQuestionIndex++;
+                                render();
+                                startTimer();
+                            } else {
+                                stopTimer();
+                                state.screen = 'result';
+                                render();
+                            }
                         }
                     }, 2000);
                 }
@@ -289,42 +321,53 @@
             }, 1000);
         }
 
-        // Обработка ответа
         function handleAnswer(index) {
             if (state.answerLocked || !state.adminLoggedIn) return;
 
-            // Админ ответил
             state.answerLocked = true;
             state.selectedAnswerIndex = index;
             
             const isCorrect = (index === questions[state.currentQuestionIndex].correct);
             
-            // Если ответ правильный, начисляем балл админу
             if (isCorrect) {
-                const adminPlayer = state.players.find(p => p.name === 'admin');
+                const adminPlayer = state.players.find(p => p.isAdmin);
                 if (adminPlayer) {
                     adminPlayer.score += 1;
                 }
             }
 
-            // Показываем правильный ответ сразу, но ждем окончания таймера
             state.showAnswers = true;
             render();
-
-            // Не переходим сразу, ждем окончания таймера
         }
 
-        // Экран ввода имени
         function renderLogin() {
+            const playerList = state.players.map(p => 
+                `<span class="player-tag ${p.isAdmin ? 'admin-badge' : ''}">${p.name}${p.isAdmin ? ' 👑' : ''}</span>`
+            ).join('');
+
             app.innerHTML = `
                 <h1>🧠 Квиз: Урал</h1>
+                
+                ${state.players.length > 0 ? `
+                    <div class="leaderboard">
+                        <h3>Текущие игроки:</h3>
+                        <div class="player-list">
+                            ${playerList}
+                        </div>
+                    </div>
+                ` : ''}
+
                 <div class="input-group">
                     <input type="text" id="playerName" placeholder="Введите ваше имя" autocomplete="off">
                 </div>
-                <button id="startBtn">Начать игру</button>
+                <button id="addPlayerBtn">➕ Добавить игрока</button>
+                
+                ${state.players.length > 0 ? `
+                    <button id="adminLoginBtn" class="admin">🔑 Войти как admin</button>
+                ` : ''}
             `;
 
-            document.getElementById('startBtn').addEventListener('click', () => {
+            document.getElementById('addPlayerBtn').addEventListener('click', () => {
                 const name = document.getElementById('playerName').value.trim();
                 if (name === '') {
                     alert('Введите имя!');
@@ -332,21 +375,25 @@
                 }
 
                 if (name.toLowerCase() === 'admin') {
-                    // Запрос пароля
                     state.screen = 'password';
                     render();
                 } else {
-                    // Обычный игрок - добавляем в список, но квиз начнет админ
                     if (!state.players.some(p => p.name === name)) {
-                        state.players.push({ name: name, score: 0 });
+                        state.players.push({ name: name, score: 0, isAdmin: false });
                     }
-                    alert('Вы добавлены в список. Ожидайте, когда админ начнет квиз.');
-                    // Остаемся на том же экране, можно добавлять еще игроков
+                    document.getElementById('playerName').value = '';
+                    render();
                 }
             });
+
+            if (state.players.length > 0) {
+                document.getElementById('adminLoginBtn').addEventListener('click', () => {
+                    state.screen = 'password';
+                    render();
+                });
+            }
         }
 
-        // Экран ввода пароля для админа
         function renderPassword() {
             app.innerHTML = `
                 <h1>🔒 Вход для админа</h1>
@@ -357,23 +404,24 @@
                     <input type="password" id="adminPassword" placeholder="Пароль">
                 </div>
                 <button id="passwordBtn" class="admin">Войти</button>
-                <button id="backBtn" style="background: #95a5a6; margin-top: 10px;">Назад</button>
+                <button id="backBtn" style="background: #95a5a6;">Назад</button>
             `;
 
             document.getElementById('passwordBtn').addEventListener('click', () => {
                 const pwd = document.getElementById('adminPassword').value;
-                if (pwd === 'admin') { // Простой пароль для демо
+                if (pwd === 'admin') {
                     state.adminLoggedIn = true;
                     
-                    // Добавляем админа в игроков, если его еще нет
-                    if (!state.players.some(p => p.name === 'admin')) {
-                        state.players.push({ name: 'admin', score: 0 });
+                    // Добавляем или обновляем админа
+                    const adminIndex = state.players.findIndex(p => p.name === 'admin');
+                    if (adminIndex === -1) {
+                        state.players.push({ name: 'admin', score: 0, isAdmin: true });
+                    } else {
+                        state.players[adminIndex].isAdmin = true;
                     }
                     
-                    state.screen = 'quiz';
-                    state.currentQuestionIndex = 0;
+                    state.screen = 'lobby';
                     render();
-                    startTimer();
                 } else {
                     alert('Неверный пароль');
                 }
@@ -385,7 +433,48 @@
             });
         }
 
-        // Экран квиза
+        function renderLobby() {
+            const playerList = state.players.map(p => 
+                `<div class="leaderboard-item">
+                    <span>${p.name} ${p.isAdmin ? '👑' : ''}</span>
+                    <span>${p.score} баллов</span>
+                </div>`
+            ).join('');
+
+            app.innerHTML = `
+                <h1>👥 Лобби</h1>
+                
+                <div class="leaderboard">
+                    <h3>Участники (${state.players.length})</h3>
+                    ${playerList}
+                </div>
+
+                ${state.adminLoggedIn ? `
+                    <button id="startQuizBtn" class="admin">🚀 Начать квиз</button>
+                ` : `
+                    <div class="waiting-message">
+                        Ожидание админа...
+                    </div>
+                `}
+
+                <button id="backToLoginBtn" class="restart-btn">⬅️ Назад</button>
+            `;
+
+            if (state.adminLoggedIn) {
+                document.getElementById('startQuizBtn').addEventListener('click', () => {
+                    state.currentQuestionIndex = 0;
+                    state.screen = 'quiz';
+                    render();
+                    startTimer();
+                });
+            }
+
+            document.getElementById('backToLoginBtn').addEventListener('click', () => {
+                state.screen = 'login';
+                render();
+            });
+        }
+
         function renderQuiz() {
             if (state.currentQuestionIndex >= questions.length) {
                 state.screen = 'result';
@@ -409,11 +498,12 @@
                 answersHtml += `<button class="${btnClass}" data-index="${idx}" ${state.answerLocked ? 'disabled' : ''}>${String.fromCharCode(65 + idx)}. ${opt}</button>`;
             });
 
-            // Список игроков и их баллов
-            let playersList = '';
-            state.players.forEach(p => {
-                playersList += `<div class="leaderboard-item"><span>${p.name}</span><span>${p.score}</span></div>`;
-            });
+            const playersList = state.players.map(p => 
+                `<div class="leaderboard-item">
+                    <span>${p.name} ${p.isAdmin ? '👑' : ''}</span>
+                    <span>${p.score}</span>
+                </div>`
+            ).join('');
 
             app.innerHTML = `
                 <h2>Вопрос ${state.currentQuestionIndex + 1}/${questions.length}</h2>
@@ -428,7 +518,6 @@
                 </div>
             `;
 
-            // Навешиваем обработчики на кнопки ответов
             if (!state.answerLocked) {
                 document.querySelectorAll('.answer-btn').forEach(btn => {
                     btn.addEventListener('click', (e) => {
@@ -439,31 +528,30 @@
             }
         }
 
-        // Экран результатов
         function renderResult() {
             stopTimer();
             
-            // Сортируем игроков по баллам
             const sorted = [...state.players].sort((a, b) => b.score - a.score);
             
-            let leaderboardHtml = '';
-            sorted.forEach((p, i) => {
-                leaderboardHtml += `<div class="leaderboard-item"><span>${i+1}. ${p.name}</span><span>${p.score}</span></div>`;
-            });
+            const leaderboardHtml = sorted.map((p, i) => 
+                `<div class="leaderboard-item">
+                    <span>${i+1}. ${p.name} ${p.isAdmin ? '👑' : ''}</span>
+                    <span>${p.score}</span>
+                </div>`
+            ).join('');
 
             app.innerHTML = `
                 <h1>🏆 Итоговые результаты</h1>
                 <div class="final-scores">
-                    <div class="leaderboard" style="margin-bottom: 25px;">
+                    <div class="leaderboard">
                         <h3>Финальный счет</h3>
                         ${leaderboardHtml}
                     </div>
-                    <button id="restartBtn" class="restart-btn">🔄 Начать заново</button>
+                    <button id="restartBtn" class="restart-btn">🔄 Новая игра</button>
                 </div>
             `;
 
             document.getElementById('restartBtn').addEventListener('click', () => {
-                // Сброс состояния
                 state = {
                     screen: 'login',
                     players: [],
@@ -474,13 +562,12 @@
                     answerLocked: false,
                     selectedAnswerIndex: null,
                     showAnswers: false,
-                    quizFinished: false
+                    nextQuestionTimeout: null
                 };
                 render();
             });
         }
 
-        // Инициализация
         render();
     </script>
 </body>
