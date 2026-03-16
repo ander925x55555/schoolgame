@@ -135,6 +135,18 @@
         .leaderboard-item.answered {
             background: #d4edda;
         }
+        .leaderboard-item.gold {
+            background: #ffd700;
+            font-weight: bold;
+        }
+        .leaderboard-item.silver {
+            background: #c0c0c0;
+            font-weight: bold;
+        }
+        .leaderboard-item.bronze {
+            background: #cd7f32;
+            font-weight: bold;
+        }
         .player-list {
             max-height: 200px;
             overflow-y: auto;
@@ -202,6 +214,38 @@
         .disconnected {
             background: #e74c3c;
             color: white;
+        }
+        .rank-badge {
+            display: inline-block;
+            width: 30px;
+            height: 30px;
+            border-radius: 50%;
+            background: #34495e;
+            color: white;
+            text-align: center;
+            line-height: 30px;
+            margin-right: 10px;
+            font-weight: bold;
+        }
+        .rank-1 {
+            background: #ffd700;
+        }
+        .rank-2 {
+            background: #c0c0c0;
+        }
+        .rank-3 {
+            background: #cd7f32;
+        }
+        .player-row {
+            display: flex;
+            align-items: center;
+            padding: 5px;
+        }
+        .auto-join {
+            font-size: 0.9rem;
+            color: #7f8c8d;
+            text-align: center;
+            margin: 5px 0;
         }
     </style>
     <!-- Firebase SDK -->
@@ -296,7 +340,8 @@
             timerInterval: null,
             reviewInterval: null,
             answerLocked: false,
-            selectedAnswerIndex: null,
+            selectedAnswerIndex: null, // Для текущего вопроса
+            playerAnswers: {}, // Сохраняем ответы игроков для каждого вопроса { [questionIndex]: { playerName: selectedIndex } }
             showAnswers: false,
             playersAnswered: [],
             gameStarted: false,
@@ -305,6 +350,13 @@
         };
 
         const app = document.getElementById('app');
+
+        // Функция для получения места игрока
+        function getPlayerRank(playerName, playersList) {
+            const sorted = [...playersList].filter(p => !p.isAdmin).sort((a, b) => b.score - a.score);
+            const index = sorted.findIndex(p => p.name === playerName);
+            return index + 1;
+        }
 
         // Синхронизация с Firebase
         function syncWithFirebase() {
@@ -320,6 +372,14 @@
                     state.gameStarted = data.gameStarted || false;
                     state.gameFinished = data.gameFinished || false;
                     state.playersAnswered = data.playersAnswered || [];
+                    state.playerAnswers = data.playerAnswers || {};
+                    
+                    // Сбрасываем selectedAnswerIndex для текущего игрока при смене вопроса
+                    if (state.currentPlayer && state.playerAnswers[state.currentQuestionIndex] && state.playerAnswers[state.currentQuestionIndex][state.currentPlayer]) {
+                        state.selectedAnswerIndex = state.playerAnswers[state.currentQuestionIndex][state.currentPlayer];
+                    } else {
+                        state.selectedAnswerIndex = null;
+                    }
                     
                     // Обновляем статус подключения
                     state.connectionStatus = 'connected';
@@ -344,6 +404,7 @@
                 gameStarted: state.gameStarted,
                 gameFinished: state.gameFinished,
                 playersAnswered: state.playersAnswered,
+                playerAnswers: state.playerAnswers,
                 lastUpdate: Date.now()
             };
             
@@ -416,7 +477,7 @@
                         state.playersAnswered = [];
                         state.answerLocked = false;
                         state.showAnswers = false;
-                        state.selectedAnswerIndex = null;
+                        // Не сбрасываем selectedAnswerIndex здесь, он сбросится при синхронизации
                         state.timer = 30;
                         saveToFirebase();
                         render();
@@ -439,6 +500,13 @@
             if (!player || player.isAdmin) return;
             
             state.selectedAnswerIndex = index;
+            
+            // Сохраняем ответ игрока для этого вопроса
+            if (!state.playerAnswers[state.currentQuestionIndex]) {
+                state.playerAnswers[state.currentQuestionIndex] = {};
+            }
+            state.playerAnswers[state.currentQuestionIndex][player.name] = index;
+            
             const isCorrect = (index === questions[state.currentQuestionIndex].correct);
             
             if (isCorrect) {
@@ -468,6 +536,7 @@
                 reviewInterval: null,
                 answerLocked: false,
                 selectedAnswerIndex: null,
+                playerAnswers: {},
                 showAnswers: false,
                 playersAnswered: [],
                 gameStarted: false,
@@ -545,7 +614,6 @@
             });
 
             document.getElementById('refreshBtn').addEventListener('click', () => {
-                // Принудительно запрашиваем данные из Firebase
                 gameRef.once('value').then((snapshot) => {
                     const data = snapshot.val();
                     if (data) {
@@ -629,7 +697,9 @@
                 ` : ''}
 
                 ${state.gameStarted ? `
-                    <button id="watchGameBtn" class="admin">👁 Смотреть игру</button>
+                    <div class="auto-join">
+                        ⚡ Игра уже началась! Ты автоматически перейдешь к вопросам...
+                    </div>
                 ` : ''}
 
                 <button id="refreshLobbyBtn" style="background: #3498db;">🔄 Обновить</button>
@@ -646,11 +716,12 @@
                 });
             }
 
-            if (state.gameStarted) {
-                document.getElementById('watchGameBtn').addEventListener('click', () => {
+            // Автоматически переводим игроков в игру, если она уже началась
+            if (state.gameStarted && !isAdmin && state.currentPlayer) {
+                setTimeout(() => {
                     state.screen = 'quiz';
                     render();
-                });
+                }, 2000);
             }
 
             document.getElementById('refreshLobbyBtn').addEventListener('click', () => {
@@ -682,6 +753,12 @@
             const isAdmin = state.currentPlayer === 'admin';
             const hasAnswered = state.playersAnswered.includes(state.currentPlayer);
             
+            // Получаем ответ игрока для этого вопроса, если он уже отвечал
+            let playerAnswerForThisQuestion = null;
+            if (!isAdmin && state.currentPlayer && state.playerAnswers[state.currentQuestionIndex]) {
+                playerAnswerForThisQuestion = state.playerAnswers[state.currentQuestionIndex][state.currentPlayer];
+            }
+            
             let timerColor = state.timer <= 10 ? '#e74c3c' : '#2c3e50';
             
             let answersHtml = '';
@@ -691,23 +768,31 @@
                 if (state.showAnswers) {
                     if (idx === q.correct) {
                         btnClass += ' correct';
-                    } else if (idx === state.selectedAnswerIndex && state.selectedAnswerIndex !== q.correct) {
+                    } else if (idx === playerAnswerForThisQuestion && playerAnswerForThisQuestion !== q.correct) {
                         btnClass += ' wrong';
                     }
-                } else if (idx === state.selectedAnswerIndex) {
+                } else if (idx === playerAnswerForThisQuestion) {
                     btnClass += ' selected';
                 }
                 
-                const disabled = state.answerLocked || hasAnswered || isAdmin;
+                const disabled = state.answerLocked || hasAnswered || isAdmin || playerAnswerForThisQuestion !== null;
                 answersHtml += `<button class="${btnClass}" data-index="${idx}" ${disabled ? 'disabled' : ''}>${String.fromCharCode(65 + idx)}. ${opt}</button>`;
             });
 
-            const playersList = state.players
-                .filter(p => !p.isAdmin)
+            // Сортируем игроков по баллам для отображения
+            const sortedPlayers = [...state.players.filter(p => !p.isAdmin)].sort((a, b) => b.score - a.score);
+            
+            const playersList = sortedPlayers
                 .map(p => {
                     const answered = state.playersAnswered.includes(p.name);
-                    return `<div class="leaderboard-item ${answered ? 'answered' : ''}">
-                        <span>${p.name} ${answered ? '✅' : '⏳'}</span>
+                    const rank = getPlayerRank(p.name, state.players);
+                    let rankClass = '';
+                    if (rank === 1) rankClass = 'gold';
+                    else if (rank === 2) rankClass = 'silver';
+                    else if (rank === 3) rankClass = 'bronze';
+                    
+                    return `<div class="leaderboard-item ${answered ? 'answered' : ''} ${rankClass}">
+                        <span><span class="rank-badge rank-${rank}">${rank}</span> ${p.name} ${answered ? '✅' : '⏳'}</span>
                         <span>${p.score}</span>
                     </div>`;
                 }).join('');
@@ -738,7 +823,7 @@
                 </div>
                 
                 <div class="leaderboard">
-                    <h3>📊 Счет игроков</h3>
+                    <h3>📊 Турнирная таблица</h3>
                     <div class="leaderboard-item">
                         <span>👑 Ведущий</span>
                         <span>${adminScore}</span>
@@ -757,7 +842,7 @@
                 </button>
             `;
 
-            if (!isAdmin && !hasAnswered && !state.answerLocked) {
+            if (!isAdmin && !hasAnswered && !state.answerLocked && playerAnswerForThisQuestion === null) {
                 document.querySelectorAll('.answer-btn').forEach(btn => {
                     btn.addEventListener('click', (e) => {
                         const index = parseInt(e.target.dataset.index);
@@ -790,6 +875,7 @@
                         state.answerLocked = data.answerLocked || false;
                         state.showAnswers = data.showAnswers || false;
                         state.playersAnswered = data.playersAnswered || [];
+                        state.playerAnswers = data.playerAnswers || {};
                         render();
                     }
                 });
@@ -797,20 +883,41 @@
         }
 
         function renderResult(connectionHtml) {
-            const sorted = [...state.players].sort((a, b) => b.score - a.score);
+            // Сортируем игроков по убыванию баллов (админ всегда последний)
+            const sorted = [...state.players]
+                .sort((a, b) => {
+                    if (a.isAdmin && !b.isAdmin) return 1;
+                    if (!a.isAdmin && b.isAdmin) return -1;
+                    return b.score - a.score;
+                });
             
-            const leaderboardHtml = sorted.map((p, i) => 
-                `<div class="leaderboard-item">
-                    <span>${i+1}. ${p.name} ${p.isAdmin ? '👑' : ''}</span>
-                    <span>${p.score}</span>
-                </div>`
-            ).join('');
+            const leaderboardHtml = sorted.map((p, index) => {
+                const rank = index + 1;
+                let rankClass = '';
+                if (rank === 1) rankClass = 'gold';
+                else if (rank === 2) rankClass = 'silver';
+                else if (rank === 3) rankClass = 'bronze';
+                
+                // Определяем место в тексте (1st, 2nd, 3rd, 4th...)
+                let rankText = rank + '-е';
+                if (rank === 1) rankText = '1-е 🥇';
+                else if (rank === 2) rankText = '2-е 🥈';
+                else if (rank === 3) rankText = '3-е 🥉';
+                
+                return `<div class="leaderboard-item ${rankClass}">
+                    <span class="player-row">
+                        <span class="rank-badge rank-${rank}">${rank}</span>
+                        ${p.name} ${p.isAdmin ? '👑 (ведущий)' : ''}
+                    </span>
+                    <span><strong>${p.score}</strong> баллов</span>
+                </div>`;
+            }).join('');
 
             app.innerHTML = connectionHtml + `
                 <h1>🏆 Итоговые результаты</h1>
                 <div class="final-scores">
                     <div class="leaderboard">
-                        <h3>Финальный счет</h3>
+                        <h3>Финальная таблица</h3>
                         ${leaderboardHtml}
                     </div>
                     <button id="newGameBtn" class="admin">🔄 Новая игра</button>
